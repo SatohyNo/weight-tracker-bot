@@ -1,10 +1,11 @@
 // Telegram weight tracker on Cloudflare Workers: Telegram calls this Worker (webhook), data lives in D1.
+import * as app from "./app.ts";
 import * as chart from "./chart.ts";
 import * as db from "./db.ts";
 import * as stats from "./stats.ts";
 
 type Bindings = { DB: D1Database; BOT_TOKEN: string; WEBHOOK_SECRET: string; BOT_TZ: string };
-type Ctx = { env: Bindings; uid: number; chat: number; name: string; today: string; args: string[] };
+type Ctx = { env: Bindings; uid: number; chat: number; name: string; today: string; args: string[]; appUrl: string };
 type Markup = object;
 
 const HISTORY_ROWS = 20;
@@ -23,6 +24,7 @@ const HELP = `<b>Как вносить вес</b>
 <code>20.10 83.1
 21.10 82.9
 22.10 82.7</code>
+• вес и талия: <code>28.11 75.0 72.5см</code> (талия необязательна, «см» обязательно)
 Дата может быть <code>25.10</code>, <code>25.10.2026</code> или <code>2026-10-25</code>. Повторная дата перезаписывается.
 
 <b>Цели</b> (идеальный темп)
@@ -55,6 +57,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const fmt = (iso: string) => iso.split("-").reverse().join(".");
 const btn = (text: string, data: string) => ({ text, callback_data: data });
 const inline = (...row: object[]) => ({ inline_keyboard: [row] });
+const signed = (x: number) => stats.sgn(x, 1);
 
 const goalKeyboard = (cur: string) =>
   inline(...Object.entries(stats.GOALS).map(([k, [title, rate]]) =>
@@ -101,6 +104,12 @@ function statsText(goalKey: string, es: stats.Entry[]) {
   lines.push("", `С ${fmt(d0)}: ${w0.toFixed(1)} → ${w1.toFixed(1)} кг (<b>${stats.sgn(s.totalChange, 1)} кг</b> за ${s.span} дн.)`);
   if (s.rateTotal !== null && s.span >= 7) lines.push(`Общий темп: <b>${stats.sgn(s.rateTotal, 2)} кг/нед</b>`);
   lines.push(`Мин: ${s.min[1].toFixed(1)} (${fmt(s.min[0])}) · Макс: ${s.max[1].toFixed(1)} (${fmt(s.max[0])})`);
+  const ws = stats.waists(es);
+  if (ws.length) {
+    const [wd, cm] = ws[ws.length - 1];
+    lines.push("", `📏 Талия: <b>${cm.toFixed(1)} см</b> (${fmt(wd)})` +
+      (ws.length > 1 ? `, с ${fmt(ws[0][0])}: <b>${signed(cm - ws[0][1])} см</b>` : ""), "");
+  }
   lines.push(`Записей: ${s.count}`);
   return lines.join("\n");
 }
@@ -119,22 +128,35 @@ async function showAdvice(c: Ctx) {
   await send(c, `${icon} <b>Совет по калориям</b> · ${stats.GOALS[g][0]}\n\n${text}`);
 }
 
-async function sendChart(c: Ctx, period = "all") {
+async function sendChart(c: Ctx, period = "all", waist = false) {
   const [g] = await db.user(c.env.DB, c.uid);
-  let es = await db.entries(c.env.DB, c.uid);
+  const all = await db.entries(c.env.DB, c.uid);
+  let es = waist ? stats.waists(all) : all;
   if (period !== "all" && es.length) {
     const from = stats.addDays(es[es.length - 1][0], -Number(period));
     es = es.filter(([d]) => d > from);
   }
-  if (es.length < 2) return send(c, "Для графика нужно хотя бы 2 записи.");
+  const kind = waist ? "waist" : "chart";
+  const rows: object[][] = [
+    [btn("30 дней", `${kind}:30`), btn("90 дней", `${kind}:90`), btn("Всё время", `${kind}:all`)],
+    [waist ? btn("⚖️ Вес", "chart:all") : btn("📏 Талия", "waist:all")],
+  ];
+  // Telegram allows web_app buttons in private chats only
+  if (c.chat === c.uid) rows[1].push({ text: "🔍 Интерактивный", web_app: { url: c.appUrl } });
+  const keyboard = { inline_keyboard: rows };
+  if (es.length < 2) {
+    return send(c, waist ? "Для графика талии нужно хотя бы 2 замера, например <code>28.11 75.0 72.5см</code>."
+      : "Для графика нужно хотя бы 2 записи.", keyboard);
+  }
   const label = period === "all" ? "всё время" : `${period} дней`;
-  const png = await chart.render(es, g, `Вес · ${label} · ${fmt(es[0][0])} — ${fmt(es[es.length - 1][0])}`);
+  const title = `${waist ? "Талия" : "Вес"} · ${label} · ${fmt(es[0][0])} — ${fmt(es[es.length - 1][0])}`;
+  const png = await chart.render(es, title, waist ? undefined : g);
   const form = new FormData();
   form.set("chat_id", String(c.chat));
   form.set("photo", new Blob([png], { type: "image/png" }), "chart.png");
-  form.set("caption", statsText(g, await db.entries(c.env.DB, c.uid)));
+  form.set("caption", statsText(g, all));
   form.set("parse_mode", "HTML");
-  form.set("reply_markup", JSON.stringify(inline(btn("30 дней", "chart:30"), btn("90 дней", "chart:90"), btn("Всё время", "chart:all"))));
+  form.set("reply_markup", JSON.stringify(keyboard));
   await tg(c.env, "sendPhoto", form);
 }
 
@@ -143,11 +165,11 @@ async function history(c: Ctx) {
   if (!es.length) return send(c, "Записей пока нет.");
   const rows: string[] = [];
   for (let i = Math.max(0, es.length - HISTORY_ROWS); i < es.length; i++) {
-    const [d, w] = es[i];
-    const delta = i ? stats.sgn(w - es[i - 1][1], 1) : "";
-    rows.push(`${d.slice(8)}.${d.slice(5, 7)}.${d.slice(2, 4)}  ${w.toFixed(1).padStart(6)}  ${delta}`);
+    const [d, w, waist] = es[i];
+    const delta = i ? signed(w - es[i - 1][1]) : "";
+    rows.push(`${d.slice(8)}.${d.slice(5, 7)}.${d.slice(2, 4)}  ${w.toFixed(1).padStart(6)}  ${delta.padEnd(5)} ${waist?.toFixed(1) ?? ""}`.trimEnd());
   }
-  await send(c, `📋 <b>Последние ${rows.length} из ${es.length}</b>\n<pre>${"Дата".padEnd(8)}  ${"Вес".padStart(6)}  Δ\n${rows.join("\n")}</pre>`,
+  await send(c, `📋 <b>Последние ${rows.length} из ${es.length}</b>\n<pre>${"Дата".padEnd(8)}  ${"Вес".padStart(6)}  ${"Δ".padEnd(5)} Талия\n${rows.join("\n")}</pre>`,
     inline(btn("🗑 Удалить последнюю", "del:last"), btn("📄 CSV", "export")));
 }
 
@@ -165,7 +187,7 @@ const clearCmd = (c: Ctx) =>
 async function sendCsv(c: Ctx) {
   const es = await db.entries(c.env.DB, c.uid);
   if (!es.length) return send(c, "Записей пока нет.");
-  const csv = "date,weight_kg\n" + es.map(([d, kg]) => `${d},${kg}`).join("\n") + "\n";
+  const csv = "date,weight_kg,waist_cm\n" + es.map(([d, kg, waist]) => `${d},${kg},${waist ?? ""}`).join("\n") + "\n";
   const form = new FormData();
   form.set("chat_id", String(c.chat));
   form.set("document", new Blob([csv], { type: "text/csv" }), `weight_${c.today}.csv`);
@@ -181,17 +203,22 @@ async function onText(c: Ctx, text: string) {
     return send(c, "Не понял 🤔 Отправь вес, например <code>82.5</code> или <code>25.10 82.5</code>. Подробнее — /help.");
   }
 
-  const before = new Map(await db.entries(c.env.DB, c.uid));
+  const before = new Map((await db.entries(c.env.DB, c.uid)).map(([d, w]) => [d, w]));
   await db.add(c.env.DB, c.uid, entries);
   const replaced = new Set(entries.map(([d]) => d).filter((d) => before.has(d))).size;
-  const es = [...new Map([...before, ...entries])].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const es = await db.entries(c.env.DB, c.uid);
 
   let msg: string;
   if (entries.length === 1) {
-    const [d, w] = entries[0];
+    const [d, w, waist] = entries[0];
     const prev = es.filter((e) => e[0] < d).pop();
     msg = `✅ Записал <b>${w.toFixed(1)} кг</b> за ${fmt(d)}`;
     if (before.has(d)) msg += ` (было ${before.get(d)!.toFixed(1)})`;
+    if (waist !== undefined) {
+      msg += `\n📏 Талия: <b>${waist.toFixed(1)} см</b>`;
+      const last = stats.waists(es).filter((e) => e[0] < d).pop();
+      if (last) msg += ` (${signed(waist - last[1])} см к ${fmt(last[0]).slice(0, 5)})`;
+    }
     if (prev) msg += `\nК прошлому взвешиванию (${fmt(prev[0]).slice(0, 5)}): ${stats.sgn(w - prev[1], 1)} кг`;
   } else {
     const days = entries.map(([d]) => d).sort();
@@ -211,8 +238,9 @@ async function onButton(c: Ctx, data: string, messageId: number) {
     await db.setGoal(c.env.DB, c.uid, arg);
     const [title, rate] = stats.GOALS[arg];
     await edit(`🎯 Цель: <b>${title}</b>, идеальный темп ${stats.sgn(rate, 2)} кг/нед.`);
-  } else if (kind === "chart") await sendChart(c, arg === "30" || arg === "90" ? arg : "all");
-  else if (kind === "export") await sendCsv(c);
+  } else if (kind === "chart" || kind === "waist") {
+    await sendChart(c, arg === "30" || arg === "90" ? arg : "all", kind === "waist");
+  } else if (kind === "export") await sendCsv(c);
   else if (kind === "del") {
     const last = (await db.entries(c.env.DB, c.uid)).pop();
     if (last) {
@@ -236,7 +264,7 @@ const LABELS: Record<string, (c: Ctx) => Promise<unknown>> = {
 
 // --- entry point ---
 
-async function handle(env: Bindings, u: any) {
+async function handle(env: Bindings, u: any, appUrl: string) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: env.BOT_TZ, year: "numeric", month: "2-digit", day: "2-digit" })
     .formatToParts(new Date()).map((x) => [x.type, x.value]));
   const today = `${p.year}-${p.month}-${p.day}`;
@@ -244,26 +272,31 @@ async function handle(env: Bindings, u: any) {
   if (q) {
     await tg(env, "answerCallbackQuery", { callback_query_id: q.id });
     if (!q.message || !q.data) return;
-    const c = { env, uid: q.from.id, chat: q.message.chat.id, name: q.from.first_name, today, args: [] };
+    const c = { env, uid: q.from.id, chat: q.message.chat.id, name: q.from.first_name, today, args: [], appUrl };
     return onButton(c, q.data, q.message.message_id);
   }
   const m = u.message;
   if (!m?.text || !m.from) return;
   const [head, ...args] = m.text.trim().split(/\s+/);
-  const c = { env, uid: m.from.id, chat: m.chat.id, name: m.from.first_name, today, args };
+  const c = { env, uid: m.from.id, chat: m.chat.id, name: m.from.first_name, today, args, appUrl };
   if (head.startsWith("/")) return COMMANDS[head.split("@")[0].toLowerCase()]?.(c); // unknown commands are ignored
   return (LABELS[m.text] ?? ((c: Ctx) => onText(c, m.text)))(c);
 }
 
 export default {
   async fetch(req: Request, env: Bindings, ctx: ExecutionContext) {
+    const url = new URL(req.url);
+    if (req.method === "GET" && url.pathname === "/app") {
+      return new Response(app.PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
+    }
+    if (req.method === "GET" && url.pathname === "/api/data") return app.data(req, env);
     // Telegram echoes the secret set in setWebhook; anyone else gets 403
     if (req.method !== "POST" || req.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) {
       return new Response("forbidden", { status: 403 });
     }
     // Reply 200 at once: a slow chart must not make Telegram resend the update
     const update = await req.json().catch(() => null);
-    if (update) ctx.waitUntil(handle(env, update).catch((e) => console.error(e)));
+    if (update) ctx.waitUntil(handle(env, update, `${url.origin}/app`).catch((e) => console.error(e)));
     return new Response("ok");
   },
 };
