@@ -1,0 +1,16 @@
+{
+  "name": "weight-tracker-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test src/",
+    "lint": "wrangler types && tsc --noEmit",
+    "setup": "node scripts/setup.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "wrangler": "^4.170.0"
+  }
+}

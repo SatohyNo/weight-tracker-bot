@@ -2,3 +2,8 @@
 weights.db*
 .venv/
 __pycache__/
+node_modules/
+.wrangler/
+.dev.vars
+worker-configuration.d.ts
+graphify-out/
