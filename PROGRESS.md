@@ -10,7 +10,7 @@
 - [ ] Check replies in Telegram end to end
 - [x] Waist measurements: input, stats, history, CSV, PNG chart
 - [x] Interactive charts as a Telegram Mini App
-- [ ] Apply `migrations/001_waist.sql` remotely and deploy
+- [x] Apply `migrations/001_waist.sql` remotely and deploy
 - [ ] Check the Mini App on a phone
 - [x] Move the old Python files to `old/` (no data migration needed)
 
@@ -25,3 +25,4 @@
   - Problem: the new workers.dev subdomain failed TLS for a few minutes after the first deploy -> waited for the certificate.
   - Problem: `28.11 72.5см` (no weight) would parse as a weight of 28.11 kg -> such lines are rejected.
   - Problem: `INSERT OR REPLACE` would erase a stored waist on re-entry -> upsert with `COALESCE`.
+- 2026-12-02: waist migration applied to the live D1 (163 rows before and after) and deployed.
