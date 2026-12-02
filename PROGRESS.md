@@ -8,6 +8,10 @@
 - [x] README / AGENTS.md for Workers
 - [x] Deploy: D1 `weights` with remote schema, secrets, `npm run deploy`, `npm run setup`
 - [ ] Check replies in Telegram end to end
+- [x] Waist measurements: input, stats, history, CSV, PNG chart
+- [x] Interactive charts as a Telegram Mini App
+- [ ] Apply `migrations/001_waist.sql` remotely and deploy
+- [ ] Check the Mini App on a phone
 - [x] Move the old Python files to `old/` (no data migration needed)
 
 ## Log
@@ -15,3 +19,9 @@
   Smoke-tested locally through `wrangler dev` with a local D1 (fake token, so Telegram replies were not delivered).
 - 2026-12-02: moved the Python version to `old/`; deployed to https://weight-tracker-bot.weight-tracker-bot.workers.dev
   (bot @WeightTodayBot). First deploy registered the workers.dev subdomain; TLS took a few minutes to start working.
+- 2026-12-02: added waist (`28.11 75.0 72.5см`) and the Mini App. Summary after 10+ commits on the branch:
+  - Problem: `/chart` was quadratic on long histories (found in review) -> sliding-window mean, because the free plan has 10 ms CPU.
+  - Problem: a slow reply could make Telegram resend updates -> answer 200 at once, work in `waitUntil`.
+  - Problem: the new workers.dev subdomain failed TLS for a few minutes after the first deploy -> waited for the certificate.
+  - Problem: `28.11 72.5см` (no weight) would parse as a weight of 28.11 kg -> such lines are rejected.
+  - Problem: `INSERT OR REPLACE` would erase a stored waist on re-entry -> upsert with `COALESCE`.

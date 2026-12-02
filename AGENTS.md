@@ -8,4 +8,5 @@ Telegram bot on Cloudflare Workers (TypeScript, D1). Old Python version lives in
 - Тесты: `npm test`
 - Линтер / типы: `npm run lint`
 - Деплой: `npm run deploy`
+- Миграция старой БД под талию (один раз, перед деплоем): `npx wrangler d1 execute weights --remote --file=migrations/001_waist.sql`
 - Регистрация вебхука и меню команд (один раз): `npm run setup` (env: `BOT_TOKEN`, `WEBHOOK_SECRET`, `WEBHOOK_URL`)
