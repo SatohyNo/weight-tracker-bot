@@ -8,4 +8,4 @@ BOT_TZ = "Europe/Moscow" # time zone for "today"
 [[d1_databases]]
 binding = "DB"
 database_name = "weights"
-database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"
+database_id = "e66aab2b-7aea-476f-9848-cd5b21a43a26"
