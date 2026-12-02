@@ -1,6 +1,6 @@
 // Weight math: input parsing, averages, rates, calorie advice. No Telegram here.
 // Dates are ISO strings ("2026-10-25"): they sort and compare as text.
-export type Entry = [string, number];
+export type Entry = [day: string, kg: number, waist?: number]; // waist in cm
 
 const KCAL_PER_KG = 7700; // ~energy in 1 kg of body tissue
 export const GOALS: Record<string, [string, number, number]> = {
@@ -10,13 +10,15 @@ export const GOALS: Record<string, [string, number, number]> = {
   maintain: ["Поддержка", 0, 0.2],
 };
 const MIN_W = 25, MAX_W = 350;
+const MIN_WAIST = 40, MAX_WAIST = 200;
 const MAX_STEP = 300; // max calorie change recommended at once, kcal/day
 const CUT_TOO_FAST = -1.0; // kg/week; faster than this on a cut is a problem
 export const ADVICE_DAYS = 21; // advice is based on the trend over this many days
 
 const LINE = new RegExp(
-  String.raw`^\s*(?:(?<date>\d{1,4}[./-]\d{1,2}(?:[./-]\d{2,4})?)\s*[-–—:,;]?\s*)?` +
-    String.raw`(?<w>\d{2,3}(?:[.,]\d{1,2})?)\s*(?:кг|kg)?\s*$`,
+  String.raw`^\s*(?:(?<date>\d{1,4}[./-]\d{1,2}(?:[./-]\d{2,4})?)(?:\s*[-–—:,;]\s*|\s+))?` +
+    String.raw`(?<w>\d{2,3}(?:[.,]\d{1,2})?)(?:\s*(?:кг|kg))?` +
+    String.raw`(?:(?:\s*[,;/]\s*|\s+)(?<waist>\d{2,3}(?:[.,]\d{1,2})?)\s*(?:см|cm))?\s*$`,
   "i",
 );
 
@@ -43,7 +45,7 @@ export function parseDate(s: string, today: string) {
   return mk(y, p[1], p[0]);
 }
 
-/** Lines like "82.5", "25.10 82,5", "2026-10-25 - 82.5 кг" -> [good entries, bad lines]. */
+/** Lines like "82.5", "25.10 82,5", "28.11 75.0 72.5см" -> [good entries, bad lines]. */
 export function parseEntries(text: string, today: string): [Entry[], string[]] {
   const good: Entry[] = [], bad: string[] = [];
   for (const line of text.trim().split(/\r?\n/)) {
@@ -52,15 +54,28 @@ export function parseEntries(text: string, today: string): [Entry[], string[]] {
       const m = LINE.exec(line);
       if (!m) throw new Error("no match");
       const d = m.groups!.date ? parseDate(m.groups!.date, today) : today;
-      const w = parseFloat(m.groups!.w.replace(",", "."));
+      const num = (s: string) => parseFloat(s.replace(",", "."));
+      const w = num(m.groups!.w);
       if (w < MIN_W || w > MAX_W || d > today) throw new Error("out of range");
-      good.push([d, w]);
+      if (!m.groups!.waist) {
+        good.push([d, w]);
+        continue;
+      }
+      // "28.11 72.5см" is a date + waist without weight, not a weight of 28.11 kg
+      if (!m.groups!.date && /^(2[5-9]|3[01])\.(0?[1-9]|1[0-2])$/.test(m.groups!.w)) throw new Error("no weight");
+      const waist = num(m.groups!.waist);
+      if (waist < MIN_WAIST || waist > MAX_WAIST) throw new Error("waist out of range");
+      good.push([d, w, waist]);
     } catch {
       bad.push(line.trim());
     }
   }
   return [good, bad];
 }
+
+/** Only the entries with a waist measurement, as [day, cm]. */
+export const waists = (entries: Entry[]): Entry[] =>
+  entries.flatMap(([d, , waist]): Entry[] => (waist === undefined ? [] : [[d, waist]]));
 
 /** Mean weight for dates in (start, end]. */
 export function avg(entries: Entry[], start: string, end: string) {

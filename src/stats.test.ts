@@ -40,3 +40,11 @@ test("rolling matches the plain window average", () => {
 test("parseDate rejects junk", () => {
   for (const bad of ["25.10.", "25.10.2026.7", "1e1.10", "31.02"]) assert.throws(() => s.parseDate(bad, today));
 });
+
+test("parseEntries: optional waist", () => {
+  const [good, bad] = s.parseEntries("28.10 75.0 72.5см\n75,2 кг, 73 см\n28.10 72.5см\n28.11 72.5см\n75 20см\n75 72", today);
+  assert.deepEqual(good, [["2026-10-28", 75, 72.5], ["2026-11-02", 75.2, 73]]);
+  assert.deepEqual(bad, ["28.10 72.5см", "28.11 72.5см", "75 20см", "75 72"]);
+  const lines = ["25.1 72.5см", "28.9 72.5см", "28.10.2026 72.5см", "28.10.2026"];
+  assert.deepEqual(s.parseEntries(lines.join("\n"), today), [[], lines]);
+});
