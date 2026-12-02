@@ -2,7 +2,7 @@
 
 A standalone Telegram bot for a body-weight diary: log weights, see weekly averages and pace,
 get a chart and calorie advice for bulking, cutting or maintenance.
-No AI services involved — just Python 3.10+ and a bot token from @BotFather.
+No AI services involved — a TypeScript Worker, a D1 database and a bot token from @BotFather.
 
 > The bot's interface (buttons and replies) is in Russian.
 
@@ -31,60 +31,53 @@ No AI services involved — just Python 3.10+ and a bot token from @BotFather.
   Set your current intake with `/kcal 2500` and the bot names the new target number.
   Advice appears after 5 weigh-ins over 10+ days.
 - **History**: last 20 entries with the change from the previous one, delete the last entry, CSV export.
-- **Per-user memory**: every Telegram user has their own data in SQLite (`weights.db`), kept across restarts.
+- **Per-user memory**: every Telegram user has their own data in D1.
 
 Commands: `/start`, `/help`, `/stats`, `/chart`, `/history`, `/advice`, `/goal`,
 `/kcal 2500`, `/del 25.10`, `/export`, `/clear`.
 
-## Running
+## Running on Cloudflare Workers (free plan)
+
+The bot is a Worker: Telegram sends every message to it (webhook), data lives in Cloudflare D1.
+Needs Node 22.18+ (tests run `.ts` directly) and a free Cloudflare account.
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy the token.
-2. Install the dependencies:
+2. `npm install`, then `npx wrangler login`.
+3. Create the database and put the printed `database_id` into `wrangler.toml`:
    ```sh
-   python3 -m venv .venv
-   .venv/bin/pip install -r requirements.txt
+   npx wrangler d1 create weights
+   npx wrangler d1 execute weights --remote --file=schema.sql
    ```
-3. Give the bot its token (never commit it):
+4. Set secrets (never commit them) and deploy:
    ```sh
-   echo "123456:ABC..." > ~/.weight_bot_token && chmod 600 ~/.weight_bot_token
-   # or: export BOT_TOKEN="123456:ABC..."
+   npx wrangler secret put BOT_TOKEN        # the BotFather token
+   npx wrangler secret put WEBHOOK_SECRET   # any random string, e.g. `openssl rand -hex 24`
+   npm run deploy                           # prints https://weight-tracker-bot.<you>.workers.dev
    ```
-4. Start it:
+5. Point Telegram at the Worker and register the command menu (once):
    ```sh
-   .venv/bin/python bot.py
+   BOT_TOKEN=... WEBHOOK_SECRET=... WEBHOOK_URL=https://weight-tracker-bot.<you>.workers.dev npm run setup
    ```
 
-The bot answers only while the script is running, so for 24/7 use run it on a server or VPS
-(systemd, `screen`/`tmux`, Docker). Example systemd unit (`/etc/systemd/system/weight-bot.service`):
-```ini
-[Unit]
-Description=Weight tracker Telegram bot
-After=network-online.target
+Local development: `printf 'BOT_TOKEN=...\nWEBHOOK_SECRET=...\n' > .dev.vars`,
+`npx wrangler d1 execute weights --local --file=schema.sql`, `npm run dev`.
 
-[Service]
-WorkingDirectory=/opt/weight-bot
-Environment=BOT_TOKEN=123456:ABC...
-ExecStart=/opt/weight-bot/.venv/bin/python bot.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
+The chart is drawn by the free [quickchart.io](https://quickchart.io) service, so weight data of the
+`/chart` command is sent to it.
 
 ## Settings
 
 | What | Where |
 |---|---|
-| Time zone for "today" | `BOT_TZ` env variable, default `Europe/Moscow` |
-| Database path | `WEIGHT_BOT_DB` env variable, default `weights.db` next to the script |
-| Goal paces and tolerances | `GOALS` in `stats.py` |
-| Max calorie step, trend window, "too fast" threshold on a cut | `MAX_STEP`, `ADVICE_DAYS`, `CUT_TOO_FAST` in `stats.py` |
+| Time zone for "today" | `BOT_TZ` in `wrangler.toml`, default `Europe/Moscow` |
+| Goal paces and tolerances | `GOALS` in `src/stats.ts` |
+| Max calorie step, trend window, "too fast" threshold on a cut | `MAX_STEP`, `ADVICE_DAYS`, `CUT_TOO_FAST` in `src/stats.ts` |
 
 ## Files
 
-- `bot.py` — Telegram side: menu, buttons, commands
-- `stats.py` — input parsing, averages, pace, advice
-- `chart.py` — the chart (matplotlib)
-- `db.py` — SQLite storage
-
-`weights.db` holds users' data and is excluded from git.
+- `src/index.ts` — Telegram side: webhook, menu, buttons, commands
+- `src/stats.ts` — input parsing, averages, pace, advice
+- `src/chart.ts` — the chart (quickchart.io)
+- `src/db.ts` — D1 storage
+- `schema.sql`, `wrangler.toml` — database schema and Worker config
+- `bot.py`, `stats.py`, `chart.py`, `db.py` — the old Python version (long polling + SQLite), kept for reference
