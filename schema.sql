@@ -7,5 +7,6 @@ CREATE TABLE IF NOT EXISTS weights (
     user_id INTEGER NOT NULL,
     day     TEXT NOT NULL,   -- YYYY-MM-DD, one weight per day
     kg      REAL NOT NULL,
+    waist   REAL,            -- cm, optional
     PRIMARY KEY (user_id, day)
 );

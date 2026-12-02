@@ -19,18 +19,24 @@ export async function setKcal(db: D1Database, uid: number, kcal: number) {
   await db.prepare("UPDATE users SET kcal = ?1 WHERE user_id = ?2").bind(kcal, uid).run();
 }
 
-/** Insert or overwrite weights in one statement (free plan caps queries per request). */
+/** Insert or overwrite weights in one statement (free plan caps queries per request).
+ *  A repeated date without a waist keeps the stored waist. */
 export async function add(db: D1Database, uid: number, entries: Entry[]) {
-  const rows = JSON.stringify(entries.map(([d, kg]) => ({ d, kg })));
+  const rows = JSON.stringify(entries.map(([d, kg, waist]) => ({ d, kg, waist })));
   await db
-    .prepare("INSERT OR REPLACE INTO weights SELECT ?1, json_extract(value, '$.d'), json_extract(value, '$.kg') FROM json_each(?2)")
+    .prepare(
+      "INSERT INTO weights (user_id, day, kg, waist) " +
+      "SELECT ?1, json_extract(value, '$.d'), json_extract(value, '$.kg'), json_extract(value, '$.waist') " +
+      "FROM json_each(?2) WHERE true " + // WHERE is required by SQLite for upsert from SELECT
+      "ON CONFLICT (user_id, day) DO UPDATE SET kg = excluded.kg, waist = COALESCE(excluded.waist, waist)",
+    )
     .bind(uid, rows).run();
 }
 
 export async function entries(db: D1Database, uid: number): Promise<Entry[]> {
-  const { results } = await db.prepare("SELECT day, kg FROM weights WHERE user_id = ?1 ORDER BY day")
-    .bind(uid).all<{ day: string; kg: number }>();
-  return results.map((r) => [r.day, r.kg]);
+  const { results } = await db.prepare("SELECT day, kg, waist FROM weights WHERE user_id = ?1 ORDER BY day")
+    .bind(uid).all<{ day: string; kg: number; waist: number | null }>();
+  return results.map((r) => (r.waist === null ? [r.day, r.kg] : [r.day, r.kg, r.waist]));
 }
 
 export async function del(db: D1Database, uid: number, day: string) {
