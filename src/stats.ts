@@ -131,13 +131,21 @@ export function summary(entries: Entry[]) {
 }
 export type Summary = ReturnType<typeof summary>;
 
+/** Today's ISO date in the given time zone. */
+export function todayIn(timeZone: string, now = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(now).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
 /** "+0.25" / "-0.60" like Python's {x:+.2f}. */
 export const sgn = (x: number, n: number) => (x < 0 ? "-" : "+") + Math.abs(x).toFixed(n);
 
 const round50 = (x: number) => Math.round(x / 50) * 50;
 
 /** [status emoji, text]: whether to change calories and by how much. */
-export function advice(goal: string, s: Summary, kcal: number | null): [string, string] {
+export function advice(goal: string, s: Summary, kcal: number | null,
+  askKcal = "Укажи текущие калории командой /kcal 2500 — буду считать точные цифры."): [string, string] {
   const [title, target, tol] = GOALS[goal];
   const rate = s.rateTrend;
   if (s.span < 10 || s.count < 5 || rate === null) {
@@ -154,7 +162,7 @@ export function advice(goal: string, s: Summary, kcal: number | null): [string, 
   const pace = `Темп за ${ADVICE_DAYS / 7} нед. (по тренду): ${sgn(rate, 2)} кг/нед, ` +
     `цель (${title.toLowerCase()}): ${sgn(target, 2)} кг/нед.`;
   const next = kcal ? `\nНовая цель: ~${kcal + step} ккал/день (сейчас ${kcal}).` : "";
-  const hint = kcal ? "" : "\n\nУкажи текущие калории командой /kcal 2500 — буду считать точные цифры.";
+  const hint = kcal ? "" : `\n\n${askKcal}`;
 
   if (Math.abs(diff) <= tol) return ["✅", `${pace}\nВсё идёт по плану — калории не меняй.${hint}`];
 
