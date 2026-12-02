@@ -19,3 +19,5 @@ async function call(method, body) {
 
 await call("setWebhook", { url: WEBHOOK_URL, secret_token: WEBHOOK_SECRET, allowed_updates: ["message", "callback_query"] });
 await call("setMyCommands", { commands });
+// the button next to the message field opens the Mini App
+await call("setChatMenuButton", { menu_button: { type: "web_app", text: "Дневник", web_app: { url: new URL("/app", WEBHOOK_URL).href } } });
