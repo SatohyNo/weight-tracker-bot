@@ -24,9 +24,10 @@ No AI services involved — a TypeScript Worker, a D1 database and a bot token f
 - **Chart**: every weigh-in, the 7-day average line and a dashed line for the ideal pace of the goal.
   Buttons switch between 30 days, 90 days and all time.
 - **Waist**: its own chart (the "📏 Талия" button under `/chart`), shown in stats, history and CSV.
-- **Interactive charts**: the "🔍 Интерактивный" button (private chats) opens a Telegram Mini App served by
-  the same Worker: weight and waist, period buttons, values on tap. It uses Chart.js from jsDelivr, and
-  data is returned only for a valid Telegram signature.
+- **Mini App**: the whole diary inside Telegram (the "Дневник" menu button or `/start`): add weight and waist,
+  stats and calorie advice, interactive charts, history with edit/delete, goal, calories, CSV to the chat.
+  The page is `public/app.html` (Chart.js from jsDelivr); data is read and changed only with a valid Telegram
+  signature. Sending weights as chat messages and the commands still work.
 - **Calorie advice**, based on the 3-week trend so a single "water" week doesn't throw it off:
   - cut, weight stalls or drops too slowly → eat less;
   - cut, losing faster than 1 kg/week → eat more;
@@ -87,7 +88,8 @@ The chart is drawn by the free [quickchart.io](https://quickchart.io) service, s
 - `src/index.ts` — Telegram side: webhook, menu, buttons, commands
 - `src/stats.ts` — input parsing, averages, pace, advice
 - `src/chart.ts` — the PNG charts (quickchart.io)
-- `src/app.ts` — the interactive Mini App page and its authenticated data endpoint
+- `public/app.html` — the Mini App page
+- `src/app.ts` — the Mini App API (signature check, actions)
 - `src/db.ts` — D1 storage
 - `schema.sql`, `wrangler.toml` — database schema and Worker config
 - `old/` — the previous Python version (long polling + SQLite), kept for reference, not used by the Worker

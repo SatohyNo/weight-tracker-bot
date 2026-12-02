@@ -12,6 +12,7 @@
 - [x] Interactive charts as a Telegram Mini App
 - [x] Apply `migrations/001_waist.sql` remotely and deploy
 - [ ] Check the Mini App on a phone
+- [x] Move the whole UI into the Mini App, drop the reply keyboard
 - [x] Move the old Python files to `old/` (no data migration needed)
 
 ## Log
@@ -26,3 +27,5 @@
   - Problem: `28.11 72.5см` (no weight) would parse as a weight of 28.11 kg -> such lines are rejected.
   - Problem: `INSERT OR REPLACE` would erase a stored waist on re-entry -> upsert with `COALESCE`.
 - 2026-12-02: waist migration applied to the live D1 (163 rows before and after) and deployed.
+- 2026-12-02: the diary now lives in the Mini App (`public/app.html`, `/api/data`, `/api/action`).
+  Checked locally in headless Chrome against `wrangler dev` with a locally signed initData.
