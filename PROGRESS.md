@@ -29,3 +29,12 @@
 - 2026-12-02: waist migration applied to the live D1 (163 rows before and after) and deployed.
 - 2026-12-02: the diary now lives in the Mini App (`public/app.html`, `/api/data`, `/api/action`).
   Checked locally in headless Chrome against `wrangler dev` with a locally signed initData.
+- 2026-12-02: deployed the Mini App version (178 rows in D1 before and after), menu button "Дневник" set.
+  Summary at the 20th commit of the branch:
+  - Done: the whole diary moved into the Mini App, the reply keyboard is gone, chat input and commands remain.
+  - Problem: the date field kept an edited old date, so the next save could go there -> reset to today after saving.
+  - Problem: the last two date labels overlapped on the chart -> evenly spaced whole-day ticks.
+  - Problem: "72.5см" typed into the waist field became "72.5смсм" (review) -> strip the suffix before sending.
+  - Problem: a local check was cut off mid-run by a session restart -> checked for leftover processes, ran it again.
+  - Known limits: a waist can't be cleared from a record (delete and add again); changing the date while editing
+    creates a new record.
