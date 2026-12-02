@@ -9,15 +9,12 @@ type Ctx = { env: Bindings; uid: number; chat: number; name: string; today: stri
 type Markup = object;
 
 const HISTORY_ROWS = 20;
-const B_ADD = "➕ Внести вес", B_STATS = "📊 Статистика", B_CHART = "📈 График", B_HISTORY = "📋 История",
-  B_ADVICE = "💡 Совет", B_GOAL = "🎯 Цель", B_HELP = "❓ Помощь";
-const MENU = {
-  keyboard: [[B_ADD, B_STATS], [B_CHART, B_HISTORY], [B_ADVICE, B_GOAL, B_HELP]].map((r) => r.map((text) => ({ text }))),
-  resize_keyboard: true,
-};
+// buttons of the removed reply keyboard; it stays on a user's screen until the bot replaces it
+const OLD_BUTTONS = ["➕ Внести вес", "📊 Статистика", "📈 График", "📋 История", "💡 Совет", "🎯 Цель", "❓ Помощь"];
 
-const HELP = `<b>Как вносить вес</b>
-Просто отправь сообщение:
+const HELP = `<b>Всё в приложении</b>: кнопка «Дневник» — ввод веса и талии, статистика, совет, графики, история и цель.
+
+<b>Можно и сообщением</b>
 • <code>82.5</code> — вес за сегодня
 • <code>25.10 82,4</code> — за конкретную дату
 • списком, каждая запись с новой строки:
@@ -42,12 +39,13 @@ const HELP = `<b>Как вносить вес</b>
 
 // --- Telegram helpers ---
 
-async function tg(env: Bindings, method: string, body: object | FormData) {
+async function tg(env: Bindings, method: string, body: object | FormData): Promise<boolean> {
   const init: RequestInit = body instanceof FormData
     ? { method: "POST", body }
     : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
   const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, init);
   if (!r.ok) console.error(method, r.status, await r.text());
+  return r.ok;
 }
 
 const send = (c: Ctx, text: string, reply_markup?: Markup) =>
@@ -65,14 +63,21 @@ const goalKeyboard = (cur: string) =>
 
 // --- handlers ---
 
-async function start(c: Ctx) {
-  const [goal] = await db.user(c.env.DB, c.uid);
-  await send(c, `Привет, ${esc(c.name)}! 👋\nЯ веду дневник веса: считаю средние и темп, рисую график и подсказываю, ` +
-    "когда менять калорийность.\n\nОтправь свой вес, например <code>82.5</code>, или сразу список с датами — /help.", MENU);
-  await send(c, "Выбери цель:", goalKeyboard(goal));
+// Telegram allows web_app buttons in private chats only
+const appButton = (c: Ctx) =>
+  c.chat === c.uid ? inline({ text: "📱 Открыть дневник", web_app: { url: c.appUrl } }) : undefined;
+
+/** Sends `text`, removing the old reply keyboard, then the button that opens the Mini App. */
+async function welcome(c: Ctx, text: string) {
+  await send(c, text, { remove_keyboard: true });
+  if (c.chat === c.uid) await send(c, "Всё управление здесь 👇", appButton(c));
 }
 
-const help = (c: Ctx) => send(c, HELP, MENU);
+const start = (c: Ctx) =>
+  welcome(c, `Привет, ${esc(c.name)}! 👋\nЯ веду дневник веса и талии: считаю средние и темп, рисую графики ` +
+    "и подсказываю, когда менять калорийность.");
+
+const help = (c: Ctx) => welcome(c, HELP);
 
 async function goal(c: Ctx) {
   const [g] = await db.user(c.env.DB, c.uid);
@@ -141,8 +146,7 @@ async function sendChart(c: Ctx, period = "all", waist = false) {
     [btn("30 дней", `${kind}:30`), btn("90 дней", `${kind}:90`), btn("Всё время", `${kind}:all`)],
     [waist ? btn("⚖️ Вес", "chart:all") : btn("📏 Талия", "waist:all")],
   ];
-  // Telegram allows web_app buttons in private chats only
-  if (c.chat === c.uid) rows[1].push({ text: "🔍 Интерактивный", web_app: { url: c.appUrl } });
+  if (c.chat === c.uid) rows[1].push({ text: "📱 Открыть дневник", web_app: { url: c.appUrl } });
   const keyboard = { inline_keyboard: rows };
   if (es.length < 2) {
     return send(c, waist ? "Для графика талии нужно хотя бы 2 замера, например <code>28.11 75.0 72.5см</code>."
@@ -191,13 +195,10 @@ async function sendCsv(c: Ctx) {
   const form = new FormData();
   form.set("chat_id", String(c.chat));
   form.set("document", new Blob([csv], { type: "text/csv" }), `weight_${c.today}.csv`);
-  await tg(c.env, "sendDocument", form);
+  return tg(c.env, "sendDocument", form);
 }
 
 async function onText(c: Ctx, text: string) {
-  if (text === B_ADD) {
-    return send(c, "Отправь вес числом (<code>82.5</code>) или списком с датами:\n<code>25.10 82.7\n26.10 82.4</code>");
-  }
   const [entries, bad] = stats.parseEntries(text, c.today);
   if (!entries.length) {
     return send(c, "Не понял 🤔 Отправь вес, например <code>82.5</code> или <code>25.10 82.5</code>. Подробнее — /help.");
@@ -228,7 +229,7 @@ async function onText(c: Ctx, text: string) {
   const s = stats.summary(es);
   if (s.weekAvg !== null && es.length > 1) msg += `\nСреднее за 7 дней: ${s.weekAvg.toFixed(2)} кг`;
   if (bad.length) msg += "\n\n⚠️ Не распознал строки:\n" + bad.slice(0, 10).map((b) => `• ${esc(b)}`).join("\n");
-  await send(c, msg);
+  await send(c, msg, appButton(c));
 }
 
 async function onButton(c: Ctx, data: string, messageId: number) {
@@ -257,17 +258,10 @@ const COMMANDS: Record<string, (c: Ctx) => Promise<unknown>> = {
   "/start": start, "/help": help, "/goal": goal, "/kcal": kcal, "/stats": showStats, "/chart": (c) => sendChart(c),
   "/history": history, "/advice": showAdvice, "/del": delCmd, "/clear": clearCmd, "/export": sendCsv,
 };
-const LABELS: Record<string, (c: Ctx) => Promise<unknown>> = {
-  [B_STATS]: showStats, [B_CHART]: (c) => sendChart(c), [B_HISTORY]: history,
-  [B_ADVICE]: showAdvice, [B_GOAL]: goal, [B_HELP]: help,
-};
-
 // --- entry point ---
 
 async function handle(env: Bindings, u: any, appUrl: string) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: env.BOT_TZ, year: "numeric", month: "2-digit", day: "2-digit" })
-    .formatToParts(new Date()).map((x) => [x.type, x.value]));
-  const today = `${p.year}-${p.month}-${p.day}`;
+  const today = stats.todayIn(env.BOT_TZ);
   const q = u.callback_query;
   if (q) {
     await tg(env, "answerCallbackQuery", { callback_query_id: q.id });
@@ -280,16 +274,17 @@ async function handle(env: Bindings, u: any, appUrl: string) {
   const [head, ...args] = m.text.trim().split(/\s+/);
   const c = { env, uid: m.from.id, chat: m.chat.id, name: m.from.first_name, today, args, appUrl };
   if (head.startsWith("/")) return COMMANDS[head.split("@")[0].toLowerCase()]?.(c); // unknown commands are ignored
-  return (LABELS[m.text] ?? ((c: Ctx) => onText(c, m.text)))(c);
+  return OLD_BUTTONS.includes(m.text) ? help(c) : onText(c, m.text);
 }
 
 export default {
   async fetch(req: Request, env: Bindings, ctx: ExecutionContext) {
     const url = new URL(req.url);
-    if (req.method === "GET" && url.pathname === "/app") {
-      return new Response(app.PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
+    if (url.pathname.startsWith("/api/")) {
+      // CSV goes to the user's private chat: a Telegram web view can't download files reliably
+      return app.api(req, env, (uid) =>
+        sendCsv({ env, uid, chat: uid, name: "", args: [], today: stats.todayIn(env.BOT_TZ), appUrl: `${url.origin}/app` }));
     }
-    if (req.method === "GET" && url.pathname === "/api/data") return app.data(req, env);
     // Telegram echoes the secret set in setWebhook; anyone else gets 403
     if (req.method !== "POST" || req.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) {
       return new Response("forbidden", { status: 403 });

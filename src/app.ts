@@ -1,4 +1,4 @@
-// Telegram Mini App: an interactive chart page served by the same Worker, plus its data endpoint.
+// API of the Telegram Mini App (the page itself is the static asset public/app.html).
 import * as db from "./db.ts";
 import * as stats from "./stats.ts";
 
@@ -27,99 +27,64 @@ export async function userId(initData: string, botToken: string, now: number): P
   }
 }
 
-/** GET /api/data: the caller's own entries only. */
-export async function data(req: Request, env: { DB: D1Database; BOT_TOKEN: string }) {
-  const uid = await userId(req.headers.get("x-init-data") ?? "", env.BOT_TOKEN, Date.now() / 1000);
-  if (uid === null) return new Response("unauthorized", { status: 401 });
-  const [goal] = await db.user(env.DB, uid);
+export type Env = { DB: D1Database; BOT_TOKEN: string; BOT_TZ: string };
+
+async function state(env: Env, uid: number) {
+  const [goal, kcal] = await db.user(env.DB, uid);
   const es = await db.entries(env.DB, uid);
-  const [name, rate] = stats.GOALS[goal];
-  return Response.json(
-    { name, rate, weight: es.map(([d, w]) => [d, w]), trend: es.length ? stats.rolling(es) : [], waist: stats.waists(es) },
-    { headers: { "cache-control": "no-store" } },
-  );
+  const summary = es.length ? stats.summary(es) : null;
+  return {
+    today: stats.todayIn(env.BOT_TZ),
+    goal, kcal,
+    goals: Object.entries(stats.GOALS).map(([key, [title, rate]]) => [key, title, rate]),
+    rate: stats.GOALS[goal][1],
+    entries: es,
+    trend: es.length ? stats.rolling(es) : [],
+    waist: stats.waists(es),
+    summary,
+    advice: summary && stats.advice(goal, summary, kcal, "Укажи калории во вкладке «Цель» — буду считать точные цифры."),
+  };
 }
 
-export const PAGE = `<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Графики веса и талии</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js"
-  integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"></script>
-<style>
-body{margin:0;padding:12px;font:15px system-ui,sans-serif;background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#111)}
-nav{display:flex;gap:8px}
-button{flex:1;padding:10px;border:0;border-radius:8px;font:inherit;background:var(--tg-theme-secondary-bg-color,#eee);color:inherit}
-button[aria-pressed=true]{background:var(--tg-theme-button-color,#2563eb);color:var(--tg-theme-button-text-color,#fff)}
-h2{font-size:16px;margin:18px 0 6px}
-.box{position:relative;height:38vh;min-height:230px}
-</style>
-</head>
-<body>
-<nav aria-label="Период">
-<button data-days="30" aria-pressed="false">30 дней</button>
-<button data-days="90" aria-pressed="false">90 дней</button>
-<button data-days="0" aria-pressed="true">Всё время</button>
-</nav>
-<p id="msg" role="status">Загрузка…</p>
-<h2>Вес, кг</h2><div class="box"><canvas id="weight" role="img" aria-label="График веса"></canvas></div>
-<h2>Талия, см</h2><div class="box"><canvas id="waist" role="img" aria-label="График талии"></canvas></div>
-<script>
-var tg = window.Telegram.WebApp; tg.ready(); tg.expand();
-var DAY = 864e5, charts = [], data;
-function x(d) { return Date.parse(d) / DAY; }
-function date(n) { return new Date(n * DAY).toISOString().slice(0, 10).split("-").reverse().join("."); }
-function points(rows, from) { return rows.map(function (r) { return { x: x(r[0]), y: r[1] }; }).filter(function (p) { return p.x > from; }); }
-function line(label, pts, color, extra) {
-  return Object.assign({ label: label, data: pts, borderColor: color, backgroundColor: color, borderWidth: 2, pointRadius: 0, pointHoverRadius: 6 }, extra);
-}
-function draw(id, sets) {
-  charts.push(new Chart(document.getElementById(id), {
-    type: "line",
-    data: { datasets: sets },
-    options: {
-      maintainAspectRatio: false, animation: false,
-      interaction: { mode: "nearest", axis: "x", intersect: false },
-      scales: { x: { type: "linear", bounds: "data", ticks: { precision: 0, maxTicksLimit: 6, callback: function (v) { return date(v).slice(0, 5); } } } },
-      plugins: { tooltip: { callbacks: {
-        title: function (items) { return date(items[0].parsed.x); },
-        label: function (i) { return i.dataset.label + ": " + i.parsed.y.toFixed(1); }
-      } } }
+/** Applies one action of user `uid`; returns extra response fields, or null for an invalid request. */
+async function act(env: Env, uid: number, a: any, exportCsv: (uid: number) => Promise<boolean>): Promise<object | null> {
+  switch (a?.type) {
+    case "save": {
+      if (typeof a.text !== "string" || a.text.length > 4000) return null;
+      const [saved, bad] = stats.parseEntries(a.text, stats.todayIn(env.BOT_TZ)); // same rules as in the chat
+      if (saved.length) await db.add(env.DB, uid, saved);
+      return { saved, bad };
     }
-  }));
-}
-function show(days) {
-  charts.forEach(function (c) { c.destroy(); }); charts = [];
-  var rows = data.weight, from = days && rows.length ? x(rows[rows.length - 1][0]) - days : 0;
-  var trend = points(data.trend, from), plan = [];
-  if (trend.length > 1) {
-    var a = trend[0], b = trend[trend.length - 1].x;
-    plan = [a, { x: b, y: a.y + data.rate * (b - a.x) / 7 }];
+    case "delete":
+      if (typeof a.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(a.day)) return null;
+      await db.del(env.DB, uid, a.day);
+      return {};
+    case "goal":
+      if (typeof a.goal !== "string" || !Object.hasOwn(stats.GOALS, a.goal)) return null;
+      await db.setGoal(env.DB, uid, a.goal);
+      return {};
+    case "kcal":
+      if (!Number.isInteger(a.kcal) || a.kcal < 800 || a.kcal > 8000) return null;
+      await db.setKcal(env.DB, uid, a.kcal);
+      return {};
+    case "clear":
+      await db.clear(env.DB, uid);
+      return {};
+    case "export":
+      return (await exportCsv(uid)) ? {} : null;
+    default:
+      return null;
   }
-  draw("weight", [
-    line("Взвешивание", points(rows, from), "#93c5fd", { showLine: false, pointRadius: 3 }),
-    line("Среднее за 7 дней", trend, "#2563eb"),
-    line("План: " + data.name.toLowerCase(), plan, "#f59e0b", { borderDash: [6, 4] })
-  ]);
-  var w = data.waist, wfrom = days && w.length ? x(w[w.length - 1][0]) - days : 0;
-  draw("waist", [line("Талия", points(w, wfrom), "#10b981", { pointRadius: 3 })]);
-  document.getElementById("msg").textContent = !rows.length ? "Записей пока нет — отправь вес боту."
-    : !w.length ? "Замеров талии пока нет. Пример: 28.11 75.0 72.5см" : "Нажми на график, чтобы увидеть значения.";
 }
-document.querySelectorAll("button").forEach(function (btn) {
-  btn.onclick = function () {
-    if (!data) return;
-    document.querySelectorAll("button").forEach(function (o) { o.setAttribute("aria-pressed", o === btn); });
-    show(Number(btn.dataset.days));
-  };
-});
-fetch("/api/data", { headers: { "x-init-data": tg.initData } })
-  .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-  .then(function (j) { data = j; show(0); })
-  .catch(function () { document.getElementById("msg").textContent = "Не удалось загрузить. Открой графики кнопкой из бота ещё раз."; });
-</script>
-</body>
-</html>`;
+
+/** GET /api/data and POST /api/action; both only ever touch the signed caller's own rows. */
+export async function api(req: Request, env: Env, exportCsv: (uid: number) => Promise<boolean>) {
+  const uid = await userId(req.headers.get("x-init-data") ?? "", env.BOT_TOKEN, Date.now() / 1000);
+  if (uid === null) return new Response("unauthorized", { status: 401 });
+  const path = new URL(req.url).pathname;
+  let extra: object | null = {};
+  if (req.method === "POST" && path === "/api/action") extra = await act(env, uid, await req.json().catch(() => null), exportCsv);
+  else if (req.method !== "GET" || path !== "/api/data") return new Response("not found", { status: 404 });
+  if (!extra) return new Response("bad request", { status: 400 });
+  return Response.json({ ...(await state(env, uid)), ...extra }, { headers: { "cache-control": "no-store" } });
+}

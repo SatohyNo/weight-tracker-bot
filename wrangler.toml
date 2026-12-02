@@ -2,6 +2,10 @@ name = "weight-tracker-bot"
 main = "src/index.ts"
 compatibility_date = "2026-11-29"
 
+# the Mini App page: public/app.html is served at /app without running the Worker
+[assets]
+directory = "./public"
+
 [vars]
 BOT_TZ = "Europe/Moscow" # time zone for "today"
 

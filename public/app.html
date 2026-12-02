@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Дневник веса</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js"
+  integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--card:var(--tg-theme-secondary-bg-color,#f0f1f3);--text:var(--tg-theme-text-color,#111);
+  --hint:var(--tg-theme-hint-color,#6b7280);--accent:var(--tg-theme-button-color,#2563eb);--on:var(--tg-theme-button-text-color,#fff)}
+*{box-sizing:border-box}
+body{margin:0;padding:12px 12px calc(84px + env(safe-area-inset-bottom));font:16px system-ui,sans-serif;background:var(--bg);color:var(--text)}
+h2{font-size:17px;margin:18px 0 8px}
+.card{background:var(--card);border-radius:12px;padding:12px;margin-bottom:10px}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+label{display:block;font-size:13px;color:var(--hint);margin-bottom:8px}
+input,textarea{width:100%;margin-top:4px;padding:11px;font:inherit;color:inherit;background:var(--bg);border:1px solid transparent;border-radius:9px;min-height:44px}
+input:focus,textarea:focus{outline:2px solid var(--accent)}
+button{padding:11px;min-height:44px;border:0;border-radius:9px;font:inherit;background:var(--card);color:inherit;cursor:pointer}
+button.main,button[aria-pressed=true]{background:var(--accent);color:var(--on)}
+.card button:not(.main):not([aria-pressed=true]){background:var(--bg)}
+button.wide{width:100%}button.danger{color:#dc2626}button:disabled{opacity:.5}
+summary{cursor:pointer;padding:4px 0}
+.big{font-size:32px;font-weight:700}.hint{color:var(--hint);font-size:13px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stats .card{margin:0}.stats b{display:block;font-size:18px}
+.text{white-space:pre-line;margin:0}
+.item{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--card)}
+.item div{flex:1}.item button{width:44px;padding:0}
+.box{position:relative;height:36vh;min-height:230px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--card)}
+nav button{flex:1;font-size:13px;padding:8px 2px}
+#msg{position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));margin:0;padding:10px 12px;border-radius:10px;background:#1f2937;color:#fff;white-space:pre-line;max-height:40vh;overflow:auto}
+#msg:empty{display:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<main id="home">
+  <div class="card"><div class="hint" id="lastDate">Загрузка…</div><div class="big" id="lastWeight">—</div><div id="lastWaist"></div></div>
+  <form class="card" id="add">
+    <label>Дата<input type="date" id="day" required></label>
+    <div class="row">
+      <label>Вес, кг<input id="kg" inputmode="decimal" autocomplete="off" placeholder="82.5" required></label>
+      <label>Талия, см<input id="cm" inputmode="decimal" autocomplete="off" placeholder="не обязательно"></label>
+    </div>
+    <button class="main wide">Сохранить</button>
+  </form>
+  <details class="card"><summary>Внести списком</summary>
+    <form id="bulk">
+      <label>Каждая запись с новой строки: дата, вес, талия<textarea id="list" rows="5" placeholder="28.11 75.0 72.5см&#10;29.11 74.8" required></textarea></label>
+      <button class="main wide">Сохранить список</button>
+    </form>
+  </details>
+  <div id="summary" hidden>
+    <h2>Совет по калориям</h2><div class="card"><p class="text" id="advice"></p></div>
+    <h2>Статистика</h2><div class="stats" id="stats"></div>
+  </div>
+</main>
+
+<main id="charts" hidden>
+  <div class="row" role="group" aria-label="Период">
+    <button data-days="30" aria-pressed="false">30 дней</button>
+    <button data-days="90" aria-pressed="false">90 дней</button>
+    <button data-days="0" aria-pressed="true">Всё время</button>
+  </div>
+  <h2>Вес, кг</h2><div class="box"><canvas id="weightChart" role="img" aria-label="График веса"></canvas></div>
+  <div id="waistBlock"><h2>Талия, см</h2><div class="box"><canvas id="waistChart" role="img" aria-label="График талии"></canvas></div></div>
+  <p class="hint">Нажми на график, чтобы увидеть значения.</p>
+</main>
+
+<main id="history" hidden>
+  <button class="wide" id="export">📄 Прислать CSV в чат</button>
+  <div id="items"></div>
+</main>
+
+<main id="settings" hidden>
+  <h2>Цель</h2><div class="row" id="goals" role="group" aria-label="Цель"></div>
+  <h2>Калории</h2>
+  <form class="card" id="kcalForm">
+    <label>Сколько ккал в день ты сейчас ешь<input id="kcal" type="number" inputmode="numeric" min="800" max="8000" step="1" required></label>
+    <button class="main wide">Сохранить</button>
+  </form>
+  <h2>Подсказки</h2>
+  <div class="card hint">Взвешивайся утром натощак, после туалета. Повторная дата перезаписывает запись; если талию не указать, прежняя останется.</div>
+  <button class="wide danger" id="clear">Удалить все записи</button>
+</main>
+
+<nav aria-label="Разделы">
+  <button data-tab="home" aria-pressed="true">➕<br>Главная</button>
+  <button data-tab="charts" aria-pressed="false">📈<br>Графики</button>
+  <button data-tab="history" aria-pressed="false">📋<br>История</button>
+  <button data-tab="settings" aria-pressed="false">🎯<br>Цель</button>
+</nav>
+<p id="msg" role="status"></p>
+
+<script>
+var tg = window.Telegram.WebApp; tg.ready(); tg.expand();
+var DAY = 864e5, state = null, days = 0, tab = "home", charts = [], msgTimer;
+function $(id) { return document.getElementById(id); }
+function all(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
+function x(d) { return Date.parse(d) / DAY; }
+function date(n) { return new Date(n * DAY).toISOString().slice(0, 10).split("-").reverse().join("."); }
+function ru(d) { return d.split("-").reverse().join("."); }
+function sign(v, n) { return (v < 0 ? "−" : "+") + Math.abs(v).toFixed(n); }
+function el(tag, text, cls) { var e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+function say(text) {
+  $("msg").textContent = text; clearTimeout(msgTimer);
+  msgTimer = setTimeout(function () { $("msg").textContent = ""; }, 7000);
+}
+$("msg").onclick = function () { $("msg").textContent = ""; };
+function confirmThen(text, ok) {
+  if (tg.showConfirm && tg.isVersionAtLeast("6.2")) tg.showConfirm(text, function (yes) { if (yes) ok(); });
+  else if (window.confirm(text)) ok();
+}
+
+function request(body) {
+  var init = { headers: { "x-init-data": tg.initData } };
+  if (body) { init.method = "POST"; init.body = JSON.stringify(body); init.headers["content-type"] = "application/json"; }
+  all("form button, #export, #clear, #goals button, .item button").forEach(function (b) { b.disabled = true; });
+  return fetch(body ? "/api/action" : "/api/data", init)
+    .then(function (r) {
+      if (r.status === 401) throw new Error("Сессия устарела. Закрой приложение и открой его из бота заново.");
+      if (!r.ok) throw new Error("Не получилось. Попробуй ещё раз.");
+      return r.json();
+    })
+    .then(function (j) { state = j; render(); return j; })
+    .catch(function (e) { say(e instanceof TypeError ? "Нет связи. Попробуй ещё раз." : e.message); throw e; })
+    .finally(function () { all("button").forEach(function (b) { b.disabled = false; }); });
+}
+
+function stat(label, value) { var c = el("div", undefined, "card"); c.append(el("span", label, "hint"), el("b", value)); $("stats").append(c); }
+
+function render() {
+  var es = state.entries, s = state.summary, last = es[es.length - 1];
+  $("day").max = state.today;
+  if (!$("day").value) $("day").value = state.today;
+
+  $("lastDate").textContent = last ? "Последняя запись · " + ru(last[0]) : "Записей пока нет — внеси первый вес";
+  $("lastWeight").textContent = last ? last[1].toFixed(1) + " кг" : "—";
+  var w = state.waist, lw = w[w.length - 1];
+  $("lastWaist").textContent = lw ? "Талия " + lw[1].toFixed(1) + " см (" + ru(lw[0]) + ")" + (w.length > 1 ? ", всего " + sign(lw[1] - w[0][1], 1) + " см" : "") : "";
+
+  $("summary").hidden = !s;
+  $("stats").textContent = "";
+  if (s) {
+    $("advice").textContent = state.advice[0] + " " + state.advice[1];
+    if (s.weekAvg !== null) stat("Среднее за 7 дней", s.weekAvg.toFixed(2) + " кг");
+    if (s.prevAvg !== null) stat("Прошлая неделя", s.prevAvg.toFixed(2) + " кг");
+    if (s.rateRecent !== null) stat("Темп за неделю", sign(s.rateRecent, 2) + " кг");
+    if (s.rateTotal !== null && s.span >= 7) stat("Общий темп", sign(s.rateTotal, 2) + " кг/нед");
+    stat("За " + s.span + " дн.", sign(s.totalChange, 1) + " кг");
+    stat("Мин · " + ru(s.min[0]), s.min[1].toFixed(1) + " кг");
+    stat("Макс · " + ru(s.max[0]), s.max[1].toFixed(1) + " кг");
+    stat("Записей", String(s.count));
+  }
+
+  $("items").textContent = "";
+  for (var i = es.length - 1; i >= 0; i--) $("items").append(item(es[i], es[i - 1]));
+  if (!es.length) $("items").append(el("p", "Записей пока нет.", "hint"));
+  $("export").hidden = !es.length;
+
+  $("goals").textContent = "";
+  state.goals.forEach(function (g) {
+    var b = el("button", g[1] + " " + sign(g[2], 2));
+    b.type = "button"; b.setAttribute("aria-pressed", g[0] === state.goal);
+    b.onclick = function () { request({ type: "goal", goal: g[0] }).then(function () { say("Цель: " + g[1]); }); };
+    $("goals").append(b);
+  });
+  if (document.activeElement !== $("kcal")) $("kcal").value = state.kcal || "";
+  if (tab === "charts") drawAll();
+}
+
+function item(e, prev) {
+  var row = el("div", undefined, "item"), info = el("div");
+  info.append(el("strong", e[1].toFixed(1) + " кг" + (e[2] !== undefined ? " · " + e[2].toFixed(1) + " см" : "")),
+    el("div", ru(e[0]) + (prev ? " · " + sign(e[1] - prev[1], 1) + " кг" : ""), "hint"));
+  var edit = el("button", "✏️"), del = el("button", "🗑");
+  edit.setAttribute("aria-label", "Изменить запись " + ru(e[0]));
+  del.setAttribute("aria-label", "Удалить запись " + ru(e[0]));
+  edit.onclick = function () { $("day").value = e[0]; $("kg").value = e[1]; $("cm").value = e[2] === undefined ? "" : e[2]; showTab("home"); $("kg").focus(); };
+  del.onclick = function () { confirmThen("Удалить запись за " + ru(e[0]) + "?", function () { request({ type: "delete", day: e[0] }).then(function () { say("Удалено."); }); }); };
+  row.append(info, edit, del);
+  return row;
+}
+
+function points(rows, from) { return rows.map(function (r) { return { x: x(r[0]), y: r[1] }; }).filter(function (p) { return p.x > from; }); }
+function since(rows) { return days && rows.length ? x(rows[rows.length - 1][0]) - days : 0; }
+function line(label, pts, color, extra) {
+  return Object.assign({ label: label, data: pts, borderColor: color, backgroundColor: color, borderWidth: 2, pointRadius: 0, pointHoverRadius: 6 }, extra);
+}
+// up to 5 evenly spaced whole days; the default linear ticks crowd the last date
+function evenDays(s) {
+  var span = s.max - s.min, n = Math.min(4, span) || 1;
+  s.ticks = [];
+  for (var i = 0; i <= n; i++) s.ticks.push({ value: s.min + Math.round(i * span / n) });
+}
+function draw(id, sets) {
+  var color = getComputedStyle(document.body).color;
+  charts.push(new Chart($(id), {
+    type: "line",
+    data: { datasets: sets },
+    options: {
+      maintainAspectRatio: false, animation: false, color: color,
+      interaction: { mode: "nearest", axis: "x", intersect: false },
+      scales: {
+        x: { type: "linear", bounds: "data", afterBuildTicks: evenDays, ticks: { color: color, callback: function (v) { return date(v).slice(0, 5); } } },
+        y: { ticks: { color: color } }
+      },
+      plugins: { tooltip: { callbacks: {
+        title: function (items) { return date(items[0].parsed.x); },
+        label: function (i) { return i.dataset.label + ": " + i.parsed.y.toFixed(1); }
+      } } }
+    }
+  }));
+}
+// charts are drawn only while visible: a hidden canvas has no size
+function drawAll() {
+  charts.forEach(function (c) { c.destroy(); }); charts = [];
+  if (!state) return;
+  var rows = state.entries, from = since(rows), trend = points(state.trend, from), plan = [];
+  if (trend.length > 1) {
+    var a = trend[0], b = trend[trend.length - 1].x;
+    plan = [a, { x: b, y: a.y + state.rate * (b - a.x) / 7 }];
+  }
+  draw("weightChart", [
+    line("Взвешивание", points(rows, from), "#60a5fa", { showLine: false, pointRadius: 3 }),
+    line("Среднее за 7 дней", trend, "#2563eb"),
+    line("План", plan, "#f59e0b", { borderDash: [6, 4] })
+  ]);
+  $("waistBlock").hidden = !state.waist.length;
+  if (state.waist.length) draw("waistChart", [line("Талия", points(state.waist, since(state.waist)), "#10b981", { pointRadius: 3 })]);
+}
+
+function showTab(name) {
+  tab = name;
+  all("main").forEach(function (m) { m.hidden = m.id !== name; });
+  all("nav button").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.tab === name); });
+  window.scrollTo(0, 0);
+  if (name === "charts") drawAll();
+}
+all("nav button").forEach(function (b) { b.onclick = function () { showTab(b.dataset.tab); }; });
+all("[data-days]").forEach(function (b) {
+  b.onclick = function () {
+    days = Number(b.dataset.days);
+    all("[data-days]").forEach(function (o) { o.setAttribute("aria-pressed", o === b); });
+    drawAll();
+  };
+});
+
+function save(text, done) {
+  request({ type: "save", text: text }).then(function (j) {
+    var out = j.saved.length === 1 ? "✅ Записал " + j.saved[0][1].toFixed(1) + " кг за " + ru(j.saved[0][0])
+      : j.saved.length ? "✅ Записей сохранено: " + j.saved.length : "Не сохранено. Проверь дату (не из будущего), вес 25–350 кг и талию 40–200 см.";
+    if (j.bad.length) out += "\n⚠️ Не распознал:\n" + j.bad.slice(0, 10).join("\n");
+    say(out);
+    if (j.saved.length) done(j);
+  });
+}
+$("add").onsubmit = function (ev) {
+  ev.preventDefault();
+  var cm = $("cm").value.replace(/\s*(см|cm)\s*$/i, "").trim(); // "см" is appended below
+  save($("day").value + " " + $("kg").value.trim() + (cm ? " " + cm + "см" : ""), function (j) { $("day").value = j.today; $("kg").value = ""; $("cm").value = ""; document.activeElement.blur(); });
+};
+$("bulk").onsubmit = function (ev) {
+  ev.preventDefault();
+  // keep rejected lines in the box so they can be fixed
+  save($("list").value, function (j) { $("list").value = j.bad.join("\n"); });
+};
+$("kcalForm").onsubmit = function (ev) {
+  ev.preventDefault();
+  request({ type: "kcal", kcal: Number($("kcal").value) }).then(function () { say("Калории сохранены."); });
+};
+$("export").onclick = function () { request({ type: "export" }).then(function () { say("CSV отправлен в чат с ботом."); }); };
+$("clear").onclick = function () { confirmThen("Удалить ВСЕ записи веса и талии? Это нельзя отменить.", function () { request({ type: "clear" }).then(function () { say("Все записи удалены."); }); }); };
+
+request();
+</script>
+</body>
+</html>

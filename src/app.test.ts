@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { PAGE, userId } from "./app.ts";
+import { api, userId } from "./app.ts";
 
 const TOKEN = "123:test", now = 1_800_000_000;
 
@@ -20,6 +21,20 @@ test("userId accepts only fresh data signed with the bot token", async () => {
   assert.equal(await userId("", TOKEN, now), null);
 });
 
-test("inline page script is valid JavaScript", () => {
-  new Function(PAGE.split("<script>")[1].split("</script>")[0]);
+test("api rejects unsigned requests and invalid actions without touching data", async () => {
+  const env = { BOT_TOKEN: TOKEN, BOT_TZ: "UTC", DB: null as never }; // any DB access would throw
+  const call = (init: string, body: object) => api(
+    new Request("https://x/api/action", { method: "POST", headers: { "x-init-data": init }, body: JSON.stringify(body) }),
+    env, async () => false);
+  assert.equal((await call("", { type: "clear" })).status, 401);
+  const ok = sign({ auth_date: String(Math.floor(Date.now() / 1000)), user: '{"id":7}' });
+  for (const bad of [{ type: "nope" }, { type: "goal", goal: "toString" }, { type: "kcal", kcal: "2500" },
+    { type: "delete", day: "1" }, { type: "save", text: 5 }, { type: "export" }]) {
+    assert.equal((await call(ok, bad)).status, 400, JSON.stringify(bad));
+  }
+});
+
+test("page script is valid JavaScript", () => {
+  const html = readFileSync(new URL("../public/app.html", import.meta.url), "utf8");
+  new Function(html.split("<script>")[1].split("</script>")[0]);
 });
