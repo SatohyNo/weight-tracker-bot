@@ -7,7 +7,7 @@
 - [x] Chart via quickchart.io
 - [x] README / AGENTS.md for Workers
 - [ ] Deploy: create D1, secrets, `npm run deploy`, `npm run setup` (needs the user's Cloudflare account)
-- [ ] Decide whether to delete the old Python files
+- [x] Move the old Python files to `old/` (no data migration needed)
 
 ## Log
 - 2026-12-02: rewrote the bot for Cloudflare Workers on branch `cloudflare-workers`.

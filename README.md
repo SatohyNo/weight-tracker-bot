@@ -80,4 +80,4 @@ The chart is drawn by the free [quickchart.io](https://quickchart.io) service, s
 - `src/chart.ts` — the chart (quickchart.io)
 - `src/db.ts` — D1 storage
 - `schema.sql`, `wrangler.toml` — database schema and Worker config
-- `bot.py`, `stats.py`, `chart.py`, `db.py` — the old Python version (long polling + SQLite), kept for reference
+- `old/` — the previous Python version (long polling + SQLite), kept for reference, not used by the Worker

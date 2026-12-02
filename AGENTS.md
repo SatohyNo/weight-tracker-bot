@@ -1,6 +1,6 @@
 # Weight tracker bot — agent notes
 
-Telegram bot on Cloudflare Workers (TypeScript, D1). Old Python version is still in the root (`*.py`).
+Telegram bot on Cloudflare Workers (TypeScript, D1). Old Python version lives in `old/`.
 
 ## Команды
 - Установка: `npm install`
